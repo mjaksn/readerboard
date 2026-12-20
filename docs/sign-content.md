@@ -341,7 +341,8 @@ flowchart TD
     B2 -->|"no"| B409["409, nothing written"]
     B2 -->|"yes"| BO{"Pool write still<br/>owed from startup?"}
     BO -->|"yes"| BF["Write that pool and rewrite everything,<br/>the restore startup could not finish.<br/>A changed pool empties the record,<br/>so sources send their messages again."] --> B6
-    BF -.->|"sign unreachable"| BF503["503, the restore stays owed"]
+    BF -.->|"sign unreachable before<br/>the pool went out"| BF503["503, the restore stays owed"]
+    BF -.->|"sign unreachable after<br/>the pool went out"| BF503A["503, but the restore is no longer owed:<br/>content writes work again and the<br/>next refresh rewrites the files"]
     BO -->|"no"| B3["Save reallocation_pending"]
     B3 --> B4["Clear memory, wait 2 s, write the memory<br/>configuration, wait 10 s. This erases every<br/>file on the sign. Sent again from the clear<br/>once if the link reopened in between."]
     B4 -.->|"sign unreachable"| B503["503, reallocation_pending stays saved,<br/>so the next start writes the pool"]

@@ -239,14 +239,17 @@ flowchart TD
   K2 -->|yes| V1{"body matches the model?"}
   V1 -->|no| V422(["422, with unencodable values echoed back as text.<br/>A body that is not JSON at all may get 422 before the key check"])
   V1 -->|yes| D{"route"}
-  D -->|"PUT or DELETE /slots/key, DELETE /slots, PUT /slots/key/active,<br/>PUT or DELETE /variables/name"| S1["SlotRegistry, under its lock:<br/>refuse while a restore is owed (503);<br/>render and check (400, 404, 409);<br/>claim files; draw pictures with the alert lifted;<br/>write file, update run sequence; save state.<br/>On failure: roll back the record, mark dirty for the next refresh"]
+  D -->|"PUT /slots/key, PUT /variables/name,<br/>PUT /slots/key/active putting a slot back"| S1["SlotRegistry, under its lock:<br/>refuse while a restore is owed (503);<br/>render and check (400, 404, 409);<br/>claim files; draw pictures with the alert lifted;<br/>write file, update run sequence; save state.<br/>A failed write rolls the record back and the error goes back;<br/>a failed PUT /slots also marks the record dirty for the next refresh"]
+  D -->|"DELETE /slots/key, DELETE /slots, DELETE /variables/name,<br/>PUT /slots/key/active taking a slot off"| S2["SlotRegistry, under its lock:<br/>refuse while a restore is owed (503); 404 or 409 if it cannot go;<br/>change the record, then blank or hide and update the run sequence.<br/>The change is kept and saved even if the sign is unreachable:<br/>the record is marked dirty, the request still succeeds,<br/>and the next refresh writes the sign"]
   D -->|"POST /alerts, DELETE /alerts,<br/>DELETE /alerts/queue, DELETE /alerts/queue/key"| A1["AlertService, registry lock then alert lock:<br/>raise, queue, dismiss or cancel; write or release<br/>the priority file; save state. A dismiss shows the next waiting alert"]
   D -->|"POST /sign/sync-clock"| C1["clock.sync(): Set Time (now plus one minute), Set Day of Week"]
   D -->|"GET /sign/information"| I1["controller.read_special: lock held across<br/>send and read, 3 s deadline for the closing EOT"]
   D -->|"POST /sign/command"| X1["controller.send_special, lock held through the settle:<br/>10 s after a soft reset, 3 s after a sound"]
-  D -->|"POST /sign/reboot"| B1["registry.reboot, under its lock: measure the pool, check it fits (409);<br/>owed restore: finish it; otherwise record reallocation_pending,<br/>apply_memory_config, rewrite everything, save.<br/>If the clear cannot be sent: 503, and reallocation_pending stays set,<br/>so /health reads degraded until a restart or a reboot that succeeds"]
+  D -->|"POST /sign/reboot"| B1["registry.reboot, under its lock: measure the pool, check it fits (409);<br/>owed restore: finish it; otherwise record reallocation_pending,<br/>apply_memory_config, rewrite everything, save.<br/>If the clear cannot be sent: 503, and reallocation_pending stays set,<br/>so /health reads degraded until a restart or a reboot that succeeds.<br/>An owed restore that fails before the pool goes out stays owed (503);<br/>one that fails after it is no longer owed, and the next refresh rewrites the files"]
   B1 --> B2["alerts.reassert() if the rewrite did not put the alert back"]
   S1 --> W
+  S2 -->|"through the same controller;<br/>a TransportError is caught here"| OK
+  S2 -->|"404, 409, or 503 while a restore is owed"| E1
   A1 --> W
   C1 --> W
   I1 --> W
