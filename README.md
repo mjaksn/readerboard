@@ -536,6 +536,18 @@ or more while it resets, longer with a lot of messages to put back. Neither is a
 clear messages: `DELETE /slots` does that without resetting anything. The client
 fronts the reboot with a warning-coloured confirmation for the same reason.
 
+## How it works, in diagrams
+
+Two documents under `docs/` draw the service as Mermaid flow charts, which GitHub renders
+in place.
+
+- [How the service runs, from startup to shutdown](docs/program-flow.md): the process
+  starting, the startup that restores the sign, the loops and reconnects that keep it in
+  step, a request on its way through, and the orderly stop.
+- [How the service handles what is written to the sign](docs/sign-content.md): messages,
+  variables, icons, alerts, the sign's own commands, the clock and the reboot, from the
+  request down to the files on the sign.
+
 ## Configuration
 
 Settings come from `/etc/readerboard/config.toml`, overridden by environment variables
