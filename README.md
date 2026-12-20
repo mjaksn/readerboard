@@ -546,13 +546,14 @@ next four follow messages, variables and alerts from the request down to the fil
 the sign, then come the sign's own commands, the clock and the reboot, then the path
 every write takes, and last how the service keeps the sign in step with its record.
 
-Three things hold throughout. Writes and `GET /sign/information` check the key before
-anything else: a 503 when none is configured, then a 401 for a wrong or missing one.
-A request body of the wrong shape, such as an empty message, an unknown display mode
-or `max_wait_seconds` without `queue`, is a 422 before anything reaches the services.
+Three things hold throughout. A body that is not valid JSON is a 422 straight away.
+After that, writes and `GET /sign/information` check the key: a 503 when none is
+configured, then a 401 for a wrong or missing one. A request of the wrong shape, such
+as an empty message, an unknown display mode, a slot key the path does not allow or
+`max_wait_seconds` without `queue`, is then a 422 before anything reaches the services.
 And "marked out of step" means the service knows the sign may not match its record:
-`GET /health` reports `sign_in_sync` false and a `degraded` status until a refresh has
-written everything again.
+`GET /health` reports `sign_in_sync` false and a `degraded` status until a refresh, a
+reboot or a restart has written everything again.
 
 ### The big picture
 
@@ -616,7 +617,7 @@ flowchart TD
     IC3 -->|"yes"| CLAIM["Claim it"]
     IC3 -->|"no"| IC4{"An idle<br/>picture?"}
     IC4 -->|"no"| E409A["409 picture files full"]
-    IC4 -->|"yes"| EVICT["Evict the idle picture claimed longest ago<br/>and claim its file. Idle means no slot, hidden<br/>or not, and not the alert calls it. This slot's<br/>old text and this message's own icons<br/>do not count."]
+    IC4 -->|"yes"| EVICT["Evict the idle picture claimed longest ago<br/>and claim its file. Idle means no slot, hidden<br/>or not, and not the alert calls it. This slot's<br/>old text does not count as calling one,<br/>and the icons this message calls<br/>are never evicted."]
     IC2 -->|"yes"| MORE
     CLAIM --> MORE
     EVICT --> MORE
@@ -632,10 +633,10 @@ flowchart TD
     SIZE -->|"yes"| FILE{"TEXT file for this key?<br/>its own, or a free one"}
     FILE -->|"none free"| E409B["409 all slots in use"]
     FILE -->|"yes"| NEWPIC{"Any pictures<br/>newly claimed?"}
-    NEWPIC -->|"yes"| LIFT["Lift any alert off the priority file,<br/>draw the pictures,<br/>put the alert straight back"]
+    NEWPIC -->|"yes"| LIFT["Lift any alert off the priority file,<br/>draw the pictures, put the alert back<br/>unless its deadline passed meanwhile"]
     NEWPIC -->|"no"| ACTIVE
     LIFT --> ACTIVE
-    LIFT -.->|"sign unreachable"| LIFTFAIL["Free a new file,<br/>give the claimed pictures back"] --> E503C["503"]
+    LIFT -.->|"sign unreachable"| LIFTFAIL["Free a new file, give the claimed<br/>pictures back. Marked out of step if an<br/>evicted picture was handed back after<br/>a picture write had started."] --> E503C["503"]
 
     ACTIVE{"Showing or hidden?"}
     ACTIVE -->|"was showing, now hidden"| SEQFIRST["Write the run sequence without it"] --> HIDEA["Hide its file"] --> SAVE
@@ -778,7 +779,8 @@ flowchart TD
     NP -->|"no"| WP
     REL --> WP["Write the priority file,<br/>which covers the whole display"]
     WP --> REC["Record it as the alert, save"] --> S200["200 showing"]
-    REL & WP -.->|"sign unreachable"| WFAIL["Give the pictures back, put back<br/>an alert that was lifted for them"] --> W503["503"]
+    REL -.->|"release fails"| RFAIL["Give the claims back"] --> W503["503"]
+    WP -.->|"drawing or writing fails"| WFAIL["Give the pictures back, put back<br/>an alert that was lifted for them"] --> W503
 ```
 
 **Queuing one: `if_active` queue while the sign is held**
@@ -786,7 +788,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     QC["Check it without claiming pictures,<br/>even while a pool write is owed"]
-    QC -->|"refused"| QERR["400 bad markup or icon,<br/>409 more icons than picture files"]
+    QC -->|"refused"| QERR["400 bad markup, unknown variable or icon,<br/>icons or variables off;<br/>409 more icons than picture files"]
     QC --> QS{"Fits the 125 byte<br/>priority file?"}
     QS -->|"no"| Q400["400 alert too long"]
     QS -->|"yes"| QK{"Same key<br/>already waiting?"}
@@ -851,7 +853,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    K0["Startup, hourly and every reconnect,<br/>when clock_sync_enabled, on by default"] --> K1
+    K0["Every clock_sync_interval_seconds (an hour),<br/>every reconnect, and at startup once the<br/>restore has reached the sign; all only<br/>when clock_sync_enabled, on by default"] --> K1
     KP["POST /sign/sync-clock"] --> K1
     K1["Now plus 1 minute, in the configured time zone<br/>or the host's own, since the protocol<br/>has no seconds field"]
     K1 --> K2["Set Time HHMM, then Set Day of Week"]
@@ -873,16 +875,18 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    B1["Ask the sign its memory pool size,<br/>assume 5482 bytes if it does not answer"] --> B2{"Configuration fits?"}
+    B1["Ask the sign its memory pool size,<br/>assume 5482 bytes if it does<br/>not answer clearly"] --> B2{"Configuration fits?"}
     B2 -->|"no"| B409["409, nothing written"]
     B2 -->|"yes"| BO{"Pool write still<br/>owed from startup?"}
     BO -->|"yes"| BF["Write that pool and rewrite everything,<br/>the restore startup could not finish.<br/>A changed pool empties the record,<br/>so sources send their messages again."] --> B6
+    BF -.->|"sign unreachable"| BF503["503, the restore stays owed"]
     BO -->|"no"| B3["Save reallocation_pending"]
     B3 --> B4["Clear memory, wait 2 s, write the memory<br/>configuration, wait 10 s. This erases every<br/>file on the sign. Sent again from the clear<br/>once if the link reopened in between."]
     B4 -.->|"sign unreachable"| B503["503, reallocation_pending stays saved,<br/>so the next start writes the pool"]
     B4 --> B5["Rewrite everything from the record:<br/>pictures, variables, slots, run sequence"]
     B5 -.->|"sign unreachable"| B503B["503, marked out of step"]
-    B5 --> B6["Put the alert back if that has not happened yet"] --> B204["204"]
+    B5 --> B6["Re-assert the alert, or release the priority<br/>file, unless the rewrite already put it back"] --> B204["204"]
+    B6 -.->|"sign unreachable"| B6503["503"]
 ```
 
 ### Every write on its way to the sign
@@ -905,9 +909,9 @@ flowchart TD
     REOPEN -->|"sent"| REPAIR["Forget what the sign was sent,<br/>re-push everything in the background,<br/>as after any reconnect"] --> DONE
     REOPEN -->|"failed"| FAIL["Forget what the sign was sent,<br/>raise TransportError"]
     FAIL --> CALLER{"What was the write for?"}
-    CALLER -->|"adding or changing content, hiding through<br/>PUT /slots, an alert, a release, a command,<br/>a clock sync from the route, a reboot"| E503["503. A content write<br/>puts its record back."]
-    CALLER -->|"an alert's deadline<br/>or a background sync"| LOGGED["Logged as a warning,<br/>tried again later"]
-    CALLER -->|"hiding through PUT /slots/{key}/active,<br/>deleting a slot or a variable,<br/>a message or variable deadline"| DIRTY["Accepted, marked out of step"]
+    CALLER -->|"adding or changing content, hiding through<br/>PUT /slots, an alert, a release, a command,<br/>a clock sync from the route, a read, a reboot"| E503["503. A content write puts its record<br/>back, and a failed PUT /slots also<br/>marks the sign out of step."]
+    CALLER -->|"an alert's deadline, a waiting alert going up,<br/>a refresh, the startup or reconnect rewrite,<br/>a background clock sync"| LOGGED["Logged, at debug for the refresh timer<br/>and as a warning or error otherwise.<br/>Tried again at the next sweep,<br/>refresh or reconnect."]
+    CALLER -->|"hiding through PUT /slots/{key}/active,<br/>deleting one slot, every slot or a variable,<br/>a message or variable deadline"| DIRTY["Accepted, marked out of step"]
 ```
 
 ### Keeping the sign in step
@@ -917,15 +921,16 @@ flowchart TD
 ```mermaid
 flowchart TD
     S1["Load the state file and open the link.<br/>A link that will not open is not fatal."] --> S2{"Pool settings changed,<br/>or reallocation_pending?"}
-    S2 -->|"yes"| S3["Ask the sign its pool size,<br/>assume 5482 bytes if it does not answer"]
+    S2 -->|"yes"| S3["Ask the sign its pool size,<br/>assume 5482 bytes if it does<br/>not answer clearly"]
     S3 --> S4{"Fits?"}
     S4 -->|"no"| S5["Refuse to start"]
     S4 -->|"yes"| S6["Clear memory and write the configuration.<br/>This erases the sign. Changed settings<br/>also empty the record."]
-    S6 -.->|"sign unreachable"| S7["Restore owed: writes are a 503 until<br/>a reconnect or a reboot finishes it"] --> S11
+    S6 -.->|"sign unreachable"| S7["Restore owed: anything that needs the<br/>sign's files, a message, a variable or an<br/>alert going up, is a 503 until a reconnect<br/>or a reboot finishes it"] --> S11
     S2 -->|"no"| S8
     S6 --> S8["Rewrite everything:<br/>pictures, variables, slots, run sequence"]
     S8 -.->|"sign unreachable"| S11
-    S8 --> S9["Put the recorded alert back,<br/>or release the priority file"] --> S10["Sync the clock,<br/>if clock_sync_enabled"] --> S11["Register the reconnect hooks,<br/>start the sweep, refresh and clock loops"]
+    S8 --> S9["Put the recorded alert back,<br/>or release the priority file"] --> S10["Sync the clock,<br/>if clock_sync_enabled"] --> S11["Register the reconnect hooks, then start<br/>the sweep and refresh loops, and the clock<br/>loop if clock_sync_enabled. The link<br/>watcher has run since the link opened."]
+    S9 -.->|"sign unreachable"| S11
 ```
 
 **The refresh loop, every `check_interval_seconds` (15 min by default)**
@@ -937,8 +942,9 @@ flowchart TD
     F1 -->|"no"| F2["Read one picture file back"]
     F1 -->|"marked out of step, no pictures to ask about,<br/>a picture not yet written or just reclaimed,<br/>the link down, a read unanswered in the last 15 min"| F4
     F2 -->|"it still holds its bitmap"| F3["Nothing rewritten"]
-    F2 -->|"empty or no answer"| F4["Forget what the sign was sent,<br/>rewrite everything"]
-    F4 --> F5["Re-assert the alert, unless the rewrite<br/>already put it back and no priority<br/>write is in doubt"]
+    F2 -->|"empty, unreadable<br/>or no answer"| F4["Forget what the sign was sent,<br/>rewrite everything"]
+    F4 --> F5["Re-assert the alert, or release the<br/>priority file, unless the rewrite already<br/>put it back and no priority write is in doubt"]
+    F4 -.->|"sign unreachable"| F8["Logged at debug,<br/>tried at the next interval or reconnect"]
     F3 --> F6{"A priority write in doubt? Such as<br/>the first refresh after a start<br/>with blank_on_exit on"}
     F6 -->|"yes"| F7["Re-assert the alert,<br/>or release the priority file"]
 ```
@@ -950,8 +956,8 @@ flowchart TD
     N1["Forget what the sign was sent, sync the clock<br/>if clock_sync_enabled, and allow a picture<br/>read again even if one went unanswered"] --> N2{"Restore owed?"}
     N2 -->|"yes"| N3{"Ask the pool size:<br/>fits?"}
     N3 -->|"yes"| N5["Write the pool, rewrite everything,<br/>restore the alert"]
-    N3 -->|"no"| N6["Logged at ERROR. A takeover nobody recorded is released.<br/>The restore stays owed, and writes stay a 503<br/>until a smaller pool and a restart."]
-    N2 -->|"no"| N4["Rewrite everything, then re-assert the alert<br/>unless the rewrite already put it back"]
+    N3 -->|"no"| N6["Logged at ERROR. A takeover nobody recorded<br/>is released. The restore stays owed, and writes<br/>that need the sign's files stay a 503, until the<br/>sign reports room or stops answering the question,<br/>or the pool is made smaller and the service restarted."]
+    N2 -->|"no"| N4["Rewrite everything, then re-assert the alert,<br/>or release the priority file, unless the rewrite<br/>already put it back and no priority write is in doubt"]
 ```
 
 **A clean stop**
