@@ -126,7 +126,15 @@ testpaths = ["tests", "tools/signsim/tests", "tools/apiclient/tests"]
 addopts = "-q --strict-markers --strict-config"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-filterwarnings = ["error"]
+# Every warning is an error, so a deprecation in a dependency fails collection
+# before a single test runs. The one exception is opentelemetry-api's own:
+# fastapi imports opentelemetry._logs for its telemetry hooks, opentelemetry-api
+# 1.46.0 deprecated that module and warns on import, and nothing in this service
+# calls it. Drop the ignore once fastapi imports opentelemetry.logs instead.
+filterwarnings = [
+    "error",
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
 
 [tool.ruff]
 line-length = 110
