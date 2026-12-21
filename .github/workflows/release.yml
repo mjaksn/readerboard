@@ -99,7 +99,7 @@ jobs:
     permissions:
       contents: read
       packages: write        # GHCR, through the token this job already has
-    uses: mjaksn/workflows/.github/workflows/publish-ghcr.yml@4e3dd222b30281d7c355286508542800ca5de33d
+    uses: mjaksn/workflows/.github/workflows/publish-ghcr.yml@61af7d12a53adef8d9664b0df746f86f888307b6
 
   docker-hub:
     name: mirror the image to Docker Hub
@@ -109,7 +109,7 @@ jobs:
     # Docker Hub outage hold up the release page waiting on `docker`. Apart,
     # a rotated token or an outage there costs Docker Hub and nothing else.
     needs: [build]
-    uses: mjaksn/workflows/.github/workflows/mirror-dockerhub.yml@4e3dd222b30281d7c355286508542800ca5de33d
+    uses: mjaksn/workflows/.github/workflows/mirror-dockerhub.yml@61af7d12a53adef8d9664b0df746f86f888307b6
     secrets: inherit
 
   release:
